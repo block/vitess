@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"vitess.io/vitess/go/constants/sidecar"
 	"vitess.io/vitess/go/history"
@@ -77,6 +78,11 @@ const (
 
 var (
 	sidecarTables []*sidecarTable
+	// sidecarTableDDL matches an unqualified CREATE TABLE IF NOT EXISTS or
+	// ALTER TABLE of any table in sidecarTables. It is compiled once, when
+	// the schema definitions are loaded, because MatchesInitQuery runs for
+	// every query a test's fake database receives.
+	sidecarTableDDL atomic.Pointer[regexp.Regexp]
 
 	// All tables needed in the sidecar database have
 	// their schema in the schema subdirectory.
@@ -136,7 +142,6 @@ func validateSchemaDefinition(name, schema string, parser *sqlparser.Parser) (st
 	if qualifier != "" {
 		return "", vterrors.Errorf(vtrpcpb.Code_INTERNAL, "database qualifier of %s specified for the %s table when there should not be one", qualifier, name)
 	}
-	createTable.Table.Qualifier = sqlparser.NewIdentifierCS(sidecar.GetName())
 	if !strings.EqualFold(tableName, name) {
 		return "", vterrors.Errorf(vtrpcpb.Code_INTERNAL, "table name of %s does not match the table name specified within the file: %s", name, tableName)
 	}
@@ -188,6 +193,14 @@ func loadSchemaDefinitions(parser *sqlparser.Parser) {
 	if err != nil {
 		log.Error(fmt.Sprintf("error loading schema files: %+v", err))
 	}
+	if len(sidecarTables) == 0 {
+		return
+	}
+	names := make([]string, 0, len(sidecarTables))
+	for _, table := range sidecarTables {
+		names = append(names, regexp.QuoteMeta(table.name))
+	}
+	sidecarTableDDL.Store(regexp.MustCompile(fmt.Sprintf("(?i)(CREATE TABLE IF NOT EXISTS|ALTER TABLE) `?(%s)`?", strings.Join(names, "|"))))
 }
 
 // printCallerDetails is a helper for dev debugging.
@@ -567,6 +580,13 @@ func AddSchemaInitQueries(db *fakesqldb.DB, populateTables bool, parser *sqlpars
 	sdbe, _ := sqlparser.ParseAndBind(sidecarDBExistsQuery, sqltypes.StringBindVariable(sidecar.GetName()))
 	db.AddQuery(sdbe, result)
 	for _, table := range sidecarTables {
+		// Accept unqualified DDLs for this table. Schema definitions are
+		// stored without a database qualifier so that sidecardb.Init can
+		// target any sidecar database name via USE.
+		quotedName := regexp.QuoteMeta(table.name)
+		db.AddQueryPattern(fmt.Sprintf("CREATE TABLE IF NOT EXISTS `?%s`? .*", quotedName), result)
+		db.AddQueryPattern(fmt.Sprintf("ALTER TABLE `?%s`? .*", quotedName), result)
+
 		result = &sqltypes.Result{}
 		if populateTables {
 			result = sqltypes.MakeTestResult(sqltypes.MakeTestFields(
@@ -626,6 +646,10 @@ func MatchesInitQuery(query string) bool {
 		if match, _ := regexp.MatchString(q, query); match {
 			return true
 		}
+	}
+	// Also match unqualified DDLs targeting known sidecar tables.
+	if re := sidecarTableDDL.Load(); re != nil && re.MatchString(query) {
+		return true
 	}
 	return false
 }
