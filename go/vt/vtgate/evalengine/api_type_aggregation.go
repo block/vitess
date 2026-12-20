@@ -81,11 +81,22 @@ func (ta *TypeAggregator) Add(typ Type, env *collations.Environment) error {
 	case sqltypes.IsDecimal(typ.typ):
 		ta.addIntDigits(typ.size-typ.scale, typ.size == 0)
 	case sqltypes.IsIntegral(typ.typ):
-		// An integer's size is its display width, which counts a sign
-		// where there is one: never fewer digits than its values have.
-		ta.addIntDigits(typ.size, typ.size == 0)
+		ta.addIntDigits(aggregatedIntegerDigits(typ), typ.size == 0)
 	}
 	return nil
+}
+
+// aggregatedIntegerDigits is the number of integer digits an integer input
+// needs in a DECIMAL result: as MySQL counts it, the digits its integer type
+// can hold, whatever its display width (a TINYINT(1) holds 127, so it needs
+// 3), or the digits of its width when that is wider, such as an INT(15)
+// ZEROFILL.
+func aggregatedIntegerDigits(typ Type) int32 {
+	width := typ.size
+	if sqltypes.IsSigned(typ.typ) {
+		width--
+	}
+	return max(integerTypeDigits(typ.typ), width)
 }
 
 func (ta *TypeAggregator) addIntDigits(digits int32, unknown bool) {

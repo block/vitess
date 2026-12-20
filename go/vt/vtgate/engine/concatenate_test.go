@@ -247,32 +247,78 @@ func TestConcatenateTypes(t *testing.T) {
 
 // TestConcatenateDecimalIntegerDigits checks that a UNION of a DECIMAL and an
 // integer has room for the widest integer part next to the widest scale, as
-// MySQL aggregates them: DECIMAL(3,2) and a two-digit integer give
-// DECIMAL(4,2), so 99 is coerced to 99.00 rather than clamped to 9.99.
+// MySQL aggregates them. An integer's part is the digits its type can hold,
+// not its display width: MySQL types TINYINT(1) UNION DECIMAL(1,0) as
+// DECIMAL(3,0), so 127 stays 127 rather than being clamped to 9.
 func TestConcatenateDecimalIntegerDigits(t *testing.T) {
-	decimalField := &querypb.Field{Name: "d", Type: querypb.Type_DECIMAL, ColumnLength: 5, Decimals: 2, Charset: collations.CollationBinaryID}
-
 	tests := []struct {
 		name           string
-		intLength      uint32
+		decimal        *querypb.Field
+		decimalValue   string
+		integer        *querypb.Field
+		integerValue   sqltypes.Value
 		expectedLength uint32
+		expectedScale  uint32
+		expectedValue  string
 	}{
-		{name: "known integer width", intLength: 2, expectedLength: 6},
-		// An integer with no width leaves the result's width unknown, so
-		// nothing is clamped.
-		{name: "unknown integer width", intLength: 0, expectedLength: 0},
+		{
+			// DECIMAL(3,2) and a BIGINT: DECIMAL(21,2).
+			name:           "bigint",
+			decimal:        &querypb.Field{Type: querypb.Type_DECIMAL, ColumnLength: 5, Decimals: 2},
+			decimalValue:   "1.50",
+			integer:        &querypb.Field{Type: querypb.Type_INT64, ColumnLength: 2},
+			integerValue:   sqltypes.NewInt64(99),
+			expectedLength: 23,
+			expectedScale:  2,
+			expectedValue:  "99.00",
+		},
+		{
+			// TINYINT(1) and DECIMAL(1,0): DECIMAL(3,0).
+			name:           "display width narrower than the type",
+			decimal:        &querypb.Field{Type: querypb.Type_DECIMAL, ColumnLength: 2},
+			decimalValue:   "9",
+			integer:        &querypb.Field{Type: querypb.Type_INT8, ColumnLength: 1},
+			integerValue:   sqltypes.NewInt8(127),
+			expectedLength: 4,
+			expectedValue:  "127",
+		},
+		{
+			// INT(15) ZEROFILL and DECIMAL(1,0): the width's 15 digits.
+			name:           "display width wider than the type",
+			decimal:        &querypb.Field{Type: querypb.Type_DECIMAL, ColumnLength: 2},
+			decimalValue:   "9",
+			integer:        &querypb.Field{Type: querypb.Type_UINT32, ColumnLength: 15},
+			integerValue:   sqltypes.NewUint32(4294967295),
+			expectedLength: 16,
+			expectedValue:  "4294967295",
+		},
+		{
+			// An integer with no width leaves the result's width unknown,
+			// so nothing is clamped.
+			name:           "unknown integer width",
+			decimal:        &querypb.Field{Type: querypb.Type_DECIMAL, ColumnLength: 5, Decimals: 2},
+			decimalValue:   "1.50",
+			integer:        &querypb.Field{Type: querypb.Type_INT64},
+			integerValue:   sqltypes.NewInt64(99),
+			expectedLength: 0,
+			expectedScale:  2,
+			expectedValue:  "99.00",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			intField := &querypb.Field{Name: "d", Type: querypb.Type_INT64, ColumnLength: tc.intLength, Charset: collations.CollationBinaryID}
+			for _, f := range []*querypb.Field{tc.decimal, tc.integer} {
+				f.Name = "d"
+				f.Charset = collations.CollationBinaryID
+			}
 			concatenate := NewConcatenate([]Primitive{
 				&fakePrimitive{results: []*sqltypes.Result{{
-					Fields: []*querypb.Field{decimalField},
-					Rows:   [][]sqltypes.Value{{sqltypes.TestValue(sqltypes.Decimal, "1.50")}},
+					Fields: []*querypb.Field{tc.decimal},
+					Rows:   [][]sqltypes.Value{{sqltypes.TestValue(sqltypes.Decimal, tc.decimalValue)}},
 				}}},
 				&fakePrimitive{results: []*sqltypes.Result{{
-					Fields: []*querypb.Field{intField},
-					Rows:   [][]sqltypes.Value{{sqltypes.NewInt64(99)}},
+					Fields: []*querypb.Field{tc.integer},
+					Rows:   [][]sqltypes.Value{{tc.integerValue}},
 				}}},
 			}, nil)
 
@@ -281,10 +327,10 @@ func TestConcatenateDecimalIntegerDigits(t *testing.T) {
 			require.Len(t, qr.Fields, 1)
 			require.Equal(t, querypb.Type_DECIMAL, qr.Fields[0].Type)
 			require.Equal(t, tc.expectedLength, qr.Fields[0].ColumnLength)
-			require.EqualValues(t, 2, qr.Fields[0].Decimals)
+			require.Equal(t, tc.expectedScale, qr.Fields[0].Decimals)
 			require.NoError(t, sqltypes.RowsEquals([][]sqltypes.Value{
-				{sqltypes.TestValue(sqltypes.Decimal, "1.50")},
-				{sqltypes.TestValue(sqltypes.Decimal, "99.00")},
+				{sqltypes.TestValue(sqltypes.Decimal, tc.decimalValue)},
+				{sqltypes.TestValue(sqltypes.Decimal, tc.expectedValue)},
 			}, qr.Rows))
 		})
 	}
