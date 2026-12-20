@@ -293,6 +293,17 @@ func TestConcatenateDecimalIntegerDigits(t *testing.T) {
 			expectedValue:  "4294967295",
 		},
 		{
+			// INT(20) and DECIMAL(1,0): a signed width counts a byte for
+			// the sign, so 19 digits, as MySQL types it.
+			name:           "signed display width wider than the type",
+			decimal:        &querypb.Field{Type: querypb.Type_DECIMAL, ColumnLength: 2},
+			decimalValue:   "9",
+			integer:        &querypb.Field{Type: querypb.Type_INT32, ColumnLength: 20},
+			integerValue:   sqltypes.NewInt32(2147483647),
+			expectedLength: 20,
+			expectedValue:  "2147483647",
+		},
+		{
 			// An integer with no width leaves the result's width unknown,
 			// so nothing is clamped.
 			name:           "unknown integer width",
