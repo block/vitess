@@ -127,8 +127,12 @@ const (
 	ERRowIsReferenced2              = ErrorCode(1451)
 	ErNoReferencedRow2              = ErrorCode(1452)
 	ERSourceHasPurgedRequiredGtids  = ErrorCode(1789)
-	ERInnodbIndexCorrupt            = ErrorCode(1817)
-	ERDupIndex                      = ErrorCode(1831)
+	// ERCantExecuteInReadOnlyTransaction is
+	// ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION: a write in a transaction
+	// started with START TRANSACTION READ ONLY.
+	ERCantExecuteInReadOnlyTransaction = ErrorCode(1792)
+	ERInnodbIndexCorrupt               = ErrorCode(1817)
+	ERDupIndex                         = ErrorCode(1831)
 
 	// MySQL used 1871/1872 for master-info and relay-log-info initialization
 	// errors through 8.0.32, and reassigned those numbers in 8.0.33 to
@@ -543,6 +547,10 @@ const (
 	// SSCantDoThisDuringAnTransaction is
 	// ER_CANT_DO_THIS_DURING_AN_TRANSACTION
 	SSCantDoThisDuringAnTransaction = "25000"
+
+	// SSCantExecuteInReadOnlyTransaction is
+	// ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION
+	SSCantExecuteInReadOnlyTransaction = "25006"
 
 	// SSAccessDeniedError is ER_ACCESS_DENIED_ERROR
 	SSAccessDeniedError = "28000"
